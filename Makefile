@@ -1,43 +1,37 @@
+# make modules KDIR=<noyau patché Xenomai> [ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-]
+# make app     XENO_CONFIG=<...>/xeno-config
+# make test    (simulation sur PC, sans Xenomai ni Raspberry Pi)
 ifneq ($(KERNELRELEASE),)
-    # Ajout des modules
-	obj-m += buzzer_driver.o
-	obj-m += ultrasound-rtdm.o
 
-    # Options de compilation pour Xenomai
-	EXTRA_CFLAGS := -I /usr/xenomai/include/
+obj-m += src/drivers/radar_sonar.o
+obj-m += src/drivers/radar_buzzer.o
+
 else
 
-    # Configuration Xenomai
-	XENOCONFIG=/usr/xenomai/bin/xeno-config
-	CC=$(shell      $(XENOCONFIG) --cc)
-	CFLAGS=$(shell  $(XENOCONFIG) --skin=posix --cflags)
-	LDFLAGS=$(shell $(XENOCONFIG) --skin=posix --ldflags)
-	LIBDIR=$(shell  $(XENOCONFIG) --skin=posix --libdir)
+KDIR        ?= /lib/modules/$(shell uname -r)/build
+XENO_CONFIG ?= /usr/xenomai/bin/xeno-config
+BUILD       := build
 
-	CROSS_COMPILE ?= 
-	KERNEL_DIR ?= /usr/src/linux
-	 MODULE_DIR := $(shell pwd)
+all: modules app
 
-.PHONY: all
-all:: modules executable
-
-.PHONY: modules
 modules:
-	$(MAKE) -C $(KERNEL_DIR) SUBDIRS=$(MODULE_DIR) CROSS_COMPILE=$(CROSS_COMPILE) modules
+	$(MAKE) -C $(KDIR) M=$(CURDIR) modules
 
-.PHONY: executable
-executable: user-app
+app:
+	mkdir -p $(BUILD)
+	$$($(XENO_CONFIG) --cc) src/app/radar_app.c -o $(BUILD)/radar_app \
+		-Wall -Wextra $$($(XENO_CONFIG) --posix --cflags) $$($(XENO_CONFIG) --posix --ldflags)
 
-# Compilation de l'application utilisateur
-user-app: user-app.c
-	$(CC) $(CFLAGS) user-app.c -o user-app $(LDFLAGS)
+test:
+	mkdir -p $(BUILD)
+	for t in logic sonar buzzer; do \
+		$(CC) -std=gnu11 -Wall -Isim/include sim/test_$$t.c -o $(BUILD)/test_$$t && ./$(BUILD)/test_$$t || exit 1; \
+	done
+	$(CC) -Wall -Wextra src/app/radar_app.c -o $(BUILD)/radar_app_host -lpthread -lrt
 
-.PHONY: clean
-clean::
-	rm -f  *.o  .*.o  .*.o.* *.ko  .*.ko  *.mod.* .*.mod.* .*.cmd *~
-	rm -f Module.symvers Module.markers modules.order
-	rm -rf .tmp_versions
-	rm -f user-app
+clean:
+	rm -rf $(BUILD)
+	-$(MAKE) -C $(KDIR) M=$(CURDIR) clean
 
+.PHONY: all modules app test clean
 endif
-
